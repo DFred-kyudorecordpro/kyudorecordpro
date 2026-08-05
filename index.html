@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>弓道記録帳 | Kyudo Record Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/@lucide/lab@0.1.2/dist/umd/lucide-lab.min.js"></script>
+    <script src="https://unpkg.com/lucide@0.344.0/dist/umd/lucide.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap');
+        body { 
+            font-family: 'Noto Sans JP', sans-serif; 
+            background-color: #f8fafc; 
+            color: #0f172a;
+            -webkit-tap-highlight-color: transparent;
+            overflow: hidden;
+        }
+        .main-content { 
+            height: calc(100vh - 70px);
+            overflow-y: auto; 
+            padding-bottom: 2rem;
+            transition: all 0.3s ease;
+        }
+        .target-area { 
+            touch-action: none; 
+            cursor: crosshair;
+            aspect-ratio: 1 / 1;
+            position: relative;
+        }
+        .group-grid {
+            display: grid;
+            grid-template-columns: repeat(1, minmax(0, 1fr));
+            gap: 1rem;
+        }
+        @media (min-width: 640px) { .group-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (min-width: 1024px) { .group-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        .sidebar-transition { transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        const Icon = ({ name, size = 24, className = "", strokeWidth = 2.5 }) => {
+            const iconRef = useRef(null);
+            useEffect(() => {
+                if (!iconRef.current || !window.lucide) return;
+                const icons = window.lucide.icons || window.lucide;
+                const iconData = icons[name] || icons[name.charAt(0).toUpperCase() + name.slice(1)];
+                if (iconData) {
+                    iconRef.current.innerHTML = '';
+                    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                    const defaultAttrs = {
+                        xmlns: "http://www.w3.org/2000/svg", width: size, height: size,
+                        viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+                        "stroke-width": strokeWidth, "stroke-linecap": "round", "stroke-linejoin": "round",
+                    };
+                    Object.entries({ ...defaultAttrs, class: `lucide lucide-${name.toLowerCase()} ${className}` })
+                        .forEach(([k, v]) => svg.setAttribute(k, v));
+                    const children = Array.isArray(iconData) ? iconData[2] : (iconData.children || []);
+                    children.forEach((childNode) => {
+                        const [tag, attrs] = Array.isArray(childNode) ? childNode : [childNode.tag, childNode.attrs];
+                        const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+                        Object.entries(attrs).forEach(([k, v]) => element.setAttribute(k, v));
+                        svg.appendChild(element);
+                    });
+                    iconRef.current.appendChild(svg);
+                }
+            }, [name, size, className, strokeWidth]);
+            return <span ref={iconRef} className={`inline-flex items-center justify-center ${className}`} style={{ width: size, height: size }} />;
+        };
+
+        const App = () => {
+            const [view, setView] = useState('input');
+            const [distance, setDistance] = useState(null); 
+            const [mode, setMode] = useState(null); 
+            const [groupSize, setGroupSize] = useState(5); 
+            const [arrowsPerPerson, setArrowsPerPerson] = useState(4);
+            const [individualName, setIndividualName] = useState('');
+            const [teamName, setTeamName] = useState('');
+            const [groupPlayerNames, setGroupPlayerNames] = useState([]);
+            const [groupResults, setGroupResults] = useState([]); 
+            const [history, setHistory] = useState(() => {
+                const saved = localStorage.getItem('kyudo_history');
+                return saved ? JSON.parse(saved) : [];
+            });
+            const [masterTeams, setMasterTeams] = useState(() => {
+                const saved = localStorage.getItem('kyudo_master_teams');
+                return saved ? JSON.parse(saved) : [];
+            });
+            
+            const [saveSuccessVisible, setSaveSuccessVisible] = useState(false);
+            const [importSuccessVisible, setImportSuccessVisible] = useState(false);
+            const [resetConfirmVisible, setResetConfirmVisible] = useState(false);
+            const [inputResetConfirmVisible, setInputResetConfirmVisible] = useState(false);
+            const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+            const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+            const [isNameEditorOpen, setIsNameEditorOpen] = useState(false);
+            const [isTeamSelectorOpen, setIsTeamSelectorOpen] = useState(false);
+            
+            const fileInputRef = useRef(null);
+
+            useEffect(() => {
+                localStorage.setItem('kyudo_master_teams', JSON.stringify(masterTeams));
+            }, [masterTeams]);
+
+            useEffect(() => {
+                localStorage.setItem('kyudo_history', JSON.stringify(history));
+            }, [history]);
+
+            useEffect(() => {
+                if (!mode) return;
+                const size = mode === 'individual' ? 1 : groupSize;
+                if (mode === 'group') {
+                    setGroupPlayerNames(prev => {
+                        const next = [...prev];
+                        if (next.length < size) {
+                            for (let i = next.length; i < size; i++) next.push(`選手 ${i + 1}`);
+                        }
+                        return next.slice(0, size);
+                    });
+                }
+                setGroupResults(prev => {
+                    const next = [...prev];
+                    if (next.length < size) {
+                        for (let i = next.length; i < size; i++) next.push([]);
+                    }
+                    return next.slice(0, size);
+                });
+            }, [mode, groupSize]);
+
+            const stats = useMemo(() => {
+                let totalArrows = 0;
+                let totalHits = 0;
+                history.forEach(entry => {
+                    const entryArrows = entry.groupResults.flat();
+                    totalArrows += entryArrows.length;
+                    totalHits += entryArrows.filter(r => r.hit).length;
+                });
+                const rate = totalArrows > 0 ? ((totalHits / totalArrows) * 100).toFixed(1) : "0.0";
+                return { totalArrows, totalHits, rate };
+            }, [history]);
+
+            const addResult = (playerIdx, isHit, coord = null, score = null) => {
+                if (groupResults[playerIdx].length >= arrowsPerPerson) return;
+                const next = [...groupResults];
+                next[playerIdx] = [...next[playerIdx], { 
+                    hit: isHit, coord, score: score !== null ? score : (isHit ? 1 : 0),
+                    arrowIndex: next[playerIdx].length + 1, 
+                    timestamp: Date.now() 
+                }];
+                setGroupResults(next);
+            };
+
+            const undo = (playerIdx) => {
+                const next = [...groupResults];
+                if (next[playerIdx].length > 0) {
+                    next[playerIdx] = next[playerIdx].slice(0, -1);
+                    setGroupResults(next);
+                }
+            };
+
+            const applyMasterTeam = (team) => {
+                setTeamName(team.name);
+                setGroupSize(team.players.length);
+                setGroupPlayerNames([...team.players]);
+                setIsTeamSelectorOpen(false);
+            };
+
+            const resetCurrentInput = () => {
+                setGroupResults(Array.from({ length: mode === 'individual' ? 1 : groupSize }, () => []));
+                setIndividualName('');
+                setTeamName('');
+                setGroupPlayerNames(Array.from({ length: groupSize }, (_, i) => `選手 ${i + 1}`));
+                setInputResetConfirmVisible(false);
+            };
+
+            const saveRecord = () => {
+                if (groupResults.flat().length === 0) return;
+                const newEntry = {
+                    id: Date.now().toString(),
+                    date: new Date().toISOString(),
+                    distance, mode,
+                    teamName: mode === 'individual' ? '' : teamName, 
+                    playerNames: mode === 'individual' ? [individualName] : [...groupPlayerNames],
+                    groupSize: mode === 'group' ? groupSize : 1, 
+                    arrowsPerPerson,
+                    isPointSystem: distance === 'enteki',
+                    groupResults: JSON.parse(JSON.stringify(groupResults)),
+                    totalHits: groupResults.flat().filter(r => r.hit).length,
+                    totalScore: groupResults.flat().reduce((sum, r) => sum + (r.score || 0), 0),
+                    playerHits: groupResults.map(p => p.filter(r => r.hit).length),
+                    playerScores: groupResults.map(p => p.reduce((sum, r) => sum + (r.score || 0), 0)),
+                };
+                setHistory([newEntry, ...history]);
+                
+                resetCurrentInput();
+                
+                setSaveSuccessVisible(true);
+                setTimeout(() => setSaveSuccessVisible(false), 2000);
+            };
+
+            const deleteRecord = (id) => {
+                setHistory(history.filter(h => h.id !== id));
+                setDeleteConfirmId(null);
+            };
+
+            const exportCSV = () => {
+                if (history.length === 0) return;
+                const headers = ["ID", "日時", "種目", "形式", "団体名", "立ち位置", "選手名", "本数", "的中", "スコア", "座標X", "座標Y"];
+                let rows = [];
+                history.forEach(item => {
+                    item.groupResults.forEach((playerArrows, pIdx) => {
+                        playerArrows.forEach((arrow) => {
+                            rows.push([
+                                item.id, new Date(item.date).toLocaleString('ja-JP'),
+                                item.distance === 'enteki' ? '遠的' : '近的', item.mode === 'group' ? '団体' : '個人',
+                                item.teamName || "", pIdx + 1, item.playerNames[pIdx] || "", arrow.arrowIndex,
+                                arrow.hit ? "○" : "×", arrow.score,
+                                arrow.coord ? arrow.coord.x.toFixed(2) : "", arrow.coord ? arrow.coord.y.toFixed(2) : ""
+                            ]);
+                        });
+                    });
+                });
+                const csvContent = [headers.join(","), ...rows.map(r => r.map(field => `"${field}"`).join(","))].join("\n");
+                const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvContent], { type: "text/csv;charset=utf-8;" });
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", `kyudo_records_${new Date().toISOString().split('T')[0]}.csv`);
+                link.style.visibility = "hidden";
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            const importCSV = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    const content = event.target.result;
+                    const lines = content.split(/\r?\n/);
+                    if (lines.length < 2) return;
+                    
+                    const headers = lines[0].split(',').map(h => h.replace(/"/g, ''));
+                    const recordsMap = new Map();
+
+                    for (let i = 1; i < lines.length; i++) {
+                        if (!lines[i].trim()) continue;
+                        const match = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+                        if (!match) continue;
+                        const values = match.map(v => v.replace(/^"|"$/g, ''));
+                        const record = headers.reduce((obj, h, idx) => ({ ...obj, [h]: values[idx] }), {});
+
+                        const id = record["ID"];
+                        if (!recordsMap.has(id)) {
+                            recordsMap.set(id, {
+                                id,
+                                date: new Date(record["日時"]).toISOString(),
+                                distance: record["種目"] === '遠的' ? 'enteki' : 'kinteki',
+                                mode: record["形式"] === '団体' ? 'group' : 'individual',
+                                teamName: record["形式"] === '団体' ? record["団体名"] : '',
+                                playerNames: [],
+                                groupResults: [],
+                            });
+                        }
+                        
+                        const entry = recordsMap.get(id);
+                        const pIdx = parseInt(record["立ち位置"]) - 1;
+                        const arrowIdx = parseInt(record["本数"]) - 1;
+                        if (!entry.playerNames[pIdx]) entry.playerNames[pIdx] = record["選手名"];
+                        if (!entry.groupResults[pIdx]) entry.groupResults[pIdx] = [];
+                        
+                        entry.groupResults[pIdx][arrowIdx] = {
+                            hit: record["的中"] === "○",
+                            score: parseInt(record["スコア"]),
+                            arrowIndex: arrowIdx + 1,
+                            coord: record["座標X"] ? { x: parseFloat(record["座標X"]), y: parseFloat(record["座標Y"]) } : null,
+                            timestamp: Date.now()
+                        };
+                    }
+
+                    const importedHistory = Array.from(recordsMap.values()).map(entry => {
+                        const totalHits = entry.groupResults.flat().filter(r => r.hit).length;
+                        const totalScore = entry.groupResults.flat().reduce((sum, r) => sum + (r.score || 0), 0);
+                        const playerHits = entry.groupResults.map(p => p.filter(r => r.hit).length);
+                        const playerScores = entry.groupResults.map(p => p.reduce((sum, r) => sum + (r.score || 0), 0));
+                        const arrowsPerPerson = Math.max(...entry.groupResults.map(p => p.length));
+                        
+                        return {
+                            ...entry,
+                            groupSize: entry.mode === 'group' ? entry.groupResults.length : 1,
+                            arrowsPerPerson,
+                            isPointSystem: entry.distance === 'enteki',
+                            totalHits, totalScore, playerHits, playerScores
+                        };
+                    });
+
+                    setHistory(prev => [...importedHistory, ...prev].sort((a,b) => new Date(b.date) - new Date(a.date)));
+                    setImportSuccessVisible(true);
+                    setTimeout(() => setImportSuccessVisible(false), 2000);
+                    e.target.value = null;
+                };
+                reader.readAsText(file);
+            };
+
+            const calculateEntekiScore = (d) => {
+                if (d <= 16) return 10;
+                if (d <= 32) return 9;
+                if (d <= 48) return 7;
+                if (d <= 64) return 5;
+                if (d <= 80) return 3;
+                return 0;
+            };
+
+            const TargetGraphic = ({ results, isEnteki, size = "large" }) => {
+                const isSmall = size === "small";
+                return (
+                    <svg viewBox="0 0 200 200" className={`rounded-xl bg-white shadow-inner block mx-auto ${isSmall ? 'w-8 h-8' : 'target-area w-full max-w-[180px]'}`}>
+                        {isEnteki ? (
+                            <g>
+                                <circle cx="100" cy="100" r="80" fill="white" stroke="#cbd5e1" strokeWidth="1" />
+                                <circle cx="100" cy="100" r="64" fill="#1e293b" />
+                                <circle cx="100" cy="100" r="48" fill="#3b82f6" />
+                                <circle cx="100" cy="100" r="32" fill="#ef4444" />
+                                <circle cx="100" cy="100" r="16" fill="#fbbf24" />
+                            </g>
+                        ) : (
+                            <g>
+                                <circle cx="100" cy="100" r="80" fill="#0f172a" />
+                                <circle cx="100" cy="100" r="60" fill="white" />
+                                <circle cx="100" cy="100" r="45" fill="#0f172a" />
+                                <circle cx="100" cy="100" r="30" fill="white" />
+                                <circle cx="100" cy="100" r="15" fill="#0f172a" />
+                                <circle cx="100" cy="100" r="5" fill="white" />
+                            </g>
+                        )}
+                        {results?.map((r, i) => r.coord && (
+                            <g key={i}>
+                                <circle cx={r.coord.x} cy={r.coord.y} r={isSmall ? 8 : 10} fill={r.hit ? "#f43f5e" : "#64748b"} stroke="white" strokeWidth="1.5" />
+                                <text x={r.coord.x} y={r.coord.y} dy=".35em" textAnchor="middle" fill="white" fontSize={isSmall ? "10px" : "11px"} fontWeight="900">{r.arrowIndex}</text>
+                            </g>
+                        ))}
+                    </svg>
+                );
+            };
+
+            const Counter = ({ value, setter, label }) => (
+                <div className="flex flex-col items-start w-full">
+                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-tighter mb-1">{label}</span>
+                    <div className="flex items-center bg-slate-100 rounded-xl p-1 border w-full justify-between">
+                        <button onClick={() => setter(Math.max(1, value - 1))} className="w-8 h-8 flex items-center justify-center bg-white rounded-lg shadow-sm text-slate-400 active:scale-90"><Icon name="Minus" size={14}/></button>
+                        <span className="text-sm font-black text-slate-700">{value}</span>
+                        <button onClick={() => setter(Math.min(10, value + 1))} className="w-8 h-8 flex items-center justify-center bg-white rounded-lg shadow-sm text-slate-400 active:scale-90"><Icon name="Plus" size={14}/></button>
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="h-screen flex flex-col bg-slate-50 relative overflow-hidden">
+                    {/* Sidebar Drawer */}
+                    <div className={`fixed inset-y-0 left-0 w-72 bg-white z-[100] shadow-2xl border-r sidebar-transition flex flex-col ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                        <div className="p-6 border-b flex justify-between items-center">
+                            <h2 className="font-black text-lg text-slate-900">メニュー</h2>
+                            <button onClick={() => setIsSidebarOpen(false)} className="p-2 bg-slate-100 rounded-xl text-slate-400"><Icon name="X" size={18}/></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-6 space-y-8 scrollbar-hide">
+                            <div className="space-y-4">
+                                <h3 className="text-[10px] font-black text-slate-300 uppercase tracking-widest">ナビゲーション</h3>
+                                <div className="bg-slate-50 p-1.5 rounded-xl border flex flex-col gap-1">
+                                    {[
+                                        {id:'input',icon:'PenLine',label:'記録入力'},
+                                        {id:'history',icon:'History',label:'履歴確認'},
+                                        {id:'stats',icon:'BarChart2',label:'統計データ'},
+                                        {id:'master',icon:'Settings',label:'マスターデータ登録'}
+                                    ].map(tab=>(
+                                        <button key={tab.id} onClick={() => {setView(tab.id); setIsSidebarOpen(false);}} className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-xs font-black transition-all ${view === tab.id ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-white'}`}>
+                                            <Icon name={tab.icon} size={16}/>{tab.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            {view === 'input' && distance && (
+                                <div className="space-y-4 animate-in slide-in-from-bottom-2">
+                                    <h3 className="text-[10px] font-black text-slate-300 uppercase tracking-widest">入力設定</h3>
+                                    <div className="space-y-4">
+                                        {mode === 'group' && <Counter label="人数" value={groupSize} setter={setGroupSize} />}
+                                        <Counter label="矢数" value={arrowsPerPerson} setter={setArrowsPerPerson} />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {isSidebarOpen && <div onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 bg-slate-900/20 backdrop-blur-sm z-[90]"></div>}
+
+                    <header className="bg-white px-4 py-3 border-b flex justify-between items-center z-50 shadow-sm shrink-0">
+                        <div className="flex items-center gap-3">
+                            {distance && view === 'input' && (
+                                <button onClick={() => {setDistance(null); setMode(null);}} className="p-1.5 bg-slate-50 rounded-lg text-slate-400 hover:text-slate-900 transition-colors"><Icon name="ArrowLeft" size={16}/></button>
+                            )}
+                            <div>
+                                <h1 className="font-black text-sm text-slate-900 leading-none">弓道記録帳</h1>
+                                <p className="text-[8px] font-black text-slate-400 uppercase tracking-wider mt-0.5">KYUDO RECORD PRO</p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            {view === 'input' && distance && (
+                                <div className="flex gap-2">
+                                    <button onClick={() => setInputResetConfirmVisible(true)} disabled={groupResults.flat().length === 0 && !teamName && !individualName} className="bg-slate-100 text-slate-500 px-4 py-2 rounded-xl text-[10px] font-black disabled:opacity-20 transition-all active:scale-95">リセット</button>
+                                    <button onClick={saveRecord} disabled={groupResults.flat().length === 0} className="bg-slate-900 text-white px-5 py-2 rounded-xl text-[10px] font-black disabled:opacity-20 shadow-lg active:scale-95 transition-all">保存</button>
+                                </div>
+                            )}
+                            {view === 'history' && (
+                                <div className="flex items-center gap-2">
+                                    <input type="file" ref={fileInputRef} onChange={importCSV} accept=".csv" className="hidden" />
+                                    <button onClick={() => fileInputRef.current.click()} className="bg-slate-100 text-slate-600 px-4 py-2 rounded-xl text-[10px] font-black shadow-sm flex items-center gap-2"><Icon name="FileUp" size={14}/> 読込</button>
+                                    <button onClick={exportCSV} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-lg flex items-center gap-2"><Icon name="FileDown" size={14}/> CSV</button>
+                                </div>
+                            )}
+                            <button onClick={() => setIsSidebarOpen(true)} className="p-2 text-slate-500 bg-slate-50 rounded-xl hover:bg-slate-100 transition-all ml-1"><Icon name="Settings" size={20}/></button>
+                        </div>
+                    </header>
+
+                    <main className="flex-1 main-content p-3 scrollbar-hide">
+                        {!distance && view === 'input' ? (
+                            <div className="h-full flex items-center justify-center gap-4 max-w-lg mx-auto animate-in fade-in zoom-in-95 duration-300">
+                                <button onClick={() => setDistance('kinteki')} className="flex-1 bg-white aspect-square rounded-[2rem] shadow-sm border-2 border-transparent hover:border-blue-500 flex flex-col items-center justify-center gap-3 transition-all hover:shadow-xl hover:-translate-y-1 active:scale-95">
+                                    <div className="p-4 bg-blue-50 rounded-2xl text-blue-500"><Icon name="Target" size={32}/></div>
+                                    <span className="text-sm font-black">近的 (28m)</span>
+                                </button>
+                                <button onClick={() => setDistance('enteki')} className="flex-1 bg-white aspect-square rounded-[2rem] shadow-sm border-2 border-transparent hover:border-orange-500 flex flex-col items-center justify-center gap-3 transition-all hover:shadow-xl hover:-translate-y-1 active:scale-95">
+                                    <div className="p-4 bg-orange-50 rounded-2xl text-orange-500"><Icon name="MapPin" size={32}/></div>
+                                    <span className="text-sm font-black">遠的 (60m)</span>
+                                </button>
+                            </div>
+                        ) : !mode && view === 'input' ? (
+                            <div className="h-full flex items-center justify-center gap-4 max-w-lg mx-auto animate-in fade-in slide-in-from-right-4 duration-300">
+                                <button onClick={() => setMode('individual')} className="flex-1 bg-white aspect-square rounded-[2rem] shadow-sm border-2 border-white hover:border-indigo-500 flex flex-col items-center justify-center gap-3 transition-all hover:shadow-xl active:scale-95">
+                                    <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-500"><Icon name="User" size={32}/></div>
+                                    <span className="text-sm font-black">個人</span>
+                                </button>
+                                <button onClick={() => setMode('group')} className="flex-1 bg-white aspect-square rounded-[2rem] shadow-sm border-2 border-white hover:border-indigo-500 flex flex-col items-center justify-center gap-3 transition-all hover:shadow-xl active:scale-95">
+                                    <div className="p-4 bg-indigo-50 rounded-2xl text-indigo-500"><Icon name="Users" size={32}/></div>
+                                    <span className="text-sm font-black">団体・立</span>
+                                </button>
+                            </div>
+                        ) : view === 'input' ? (
+                            <div className="max-w-7xl mx-auto space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-300">
+                                <div className="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2 shadow-sm relative">
+                                    <div className="flex items-center gap-3 flex-1">
+                                        <Icon name={mode==='individual'?'User':'Users'} size={18} className="text-slate-400"/>
+                                        <input type="text" value={mode==='individual'?individualName:teamName} onChange={(e)=>mode==='individual'?setIndividualName(e.target.value):setTeamName(e.target.value)} placeholder={mode==='individual'?'氏名を入力...':'団体名・立名を入力...'} className="bg-transparent font-black text-sm outline-none w-full placeholder:text-slate-300" />
+                                    </div>
+                                    <div className="flex gap-1">
+                                        {mode === 'group' && (
+                                            <button onClick={() => setIsTeamSelectorOpen(!isTeamSelectorOpen)} className={`px-3 py-2 rounded-xl text-[10px] font-black transition-all flex items-center gap-1 ${isTeamSelectorOpen ? 'bg-blue-600 text-white shadow-lg' : 'bg-slate-100 text-slate-500'}`}>
+                                                <Icon name="ChevronDown" size={12}/>リスト
+                                            </button>
+                                        )}
+                                        {mode === 'group' && (
+                                            <button onClick={() => setIsNameEditorOpen(!isNameEditorOpen)} className={`px-3 py-2 rounded-xl text-[10px] font-black transition-all ${isNameEditorOpen ? 'bg-slate-900 text-white shadow-lg' : 'bg-slate-100 text-slate-500'}`}>選手名</button>
+                                        )}
+                                    </div>
+
+                                    {isTeamSelectorOpen && (
+                                        <div className="absolute top-full left-0 right-0 mt-2 z-[200] bg-white border-2 border-blue-500 shadow-2xl rounded-2xl p-2 animate-in fade-in slide-in-from-top-2">
+                                            <div className="text-[9px] font-black text-slate-400 px-3 py-2 uppercase tracking-widest border-b mb-1">登録団体から選択</div>
+                                            {masterTeams.length === 0 ? (
+                                                <div className="p-4 text-center text-xs text-slate-400">登録されている団体がありません。<br/>設定から登録してください。</div>
+                                            ) : (
+                                                <div className="max-h-60 overflow-y-auto scrollbar-hide">
+                                                    {masterTeams.map((team) => (
+                                                        <button key={team.id} onClick={() => applyMasterTeam(team)} className="w-full text-left px-4 py-3 hover:bg-blue-50 rounded-xl flex items-center justify-between group transition-colors">
+                                                            <div className="flex flex-col">
+                                                                <span className="text-xs font-black text-slate-900">{team.name}</span>
+                                                                <span className="text-[10px] text-slate-400 line-clamp-1">{team.players.join(', ')}</span>
+                                                            </div>
+                                                            <Icon name="Check" size={14} className="text-blue-500 opacity-0 group-hover:opacity-100"/>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {isNameEditorOpen && mode === 'group' && (
+                                    <div className="bg-white p-4 rounded-2xl border-2 border-slate-900 shadow-xl grid grid-cols-2 md:grid-cols-5 gap-2 animate-in slide-in-from-top-2">
+                                        {groupPlayerNames.map((name, i) => (
+                                            <div key={i} className="flex flex-col gap-1">
+                                                <span className="text-[8px] font-black text-slate-400 ml-1">立ち {i+1}</span>
+                                                <input type="text" value={name} onChange={(e) => {
+                                                    const next = [...groupPlayerNames];
+                                                    next[i] = e.target.value;
+                                                    setGroupPlayerNames(next);
+                                                }} className="bg-slate-50 border p-2 rounded-lg text-[10px] font-black outline-none focus:border-blue-500" placeholder={`選手 ${i+1}`} />
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="group-grid">
+                                    {groupResults.map((results, pIdx) => {
+                                        const isDone = results.length >= arrowsPerPerson;
+                                        const isEnteki = distance === 'enteki';
+                                        return (
+                                            <div key={pIdx} className={`bg-white border-2 rounded-3xl p-4 shadow-sm flex flex-col transition-all duration-500 ${isDone ? 'border-emerald-100 bg-emerald-50/10' : 'border-white'}`}>
+                                                <div className="flex justify-between items-start mb-3">
+                                                    <span className="font-black text-xs truncate text-slate-700">{mode === 'individual' ? (individualName || '個人') : groupPlayerNames[pIdx]}</span>
+                                                    <div className="flex flex-col items-end">
+                                                        <span className="font-black text-sm text-slate-900 leading-none">{isEnteki ? `${results.reduce((s,r)=>s+(r.score||0),0)}点` : `${results.filter(r=>r.hit).length}中`}</span>
+                                                        <span className="text-[8px] font-black text-slate-400 mt-1 uppercase">{results.length}/{arrowsPerPerson} 本</span>
+                                                    </div>
+                                                </div>
+                                                <div className="flex gap-1 justify-center mb-4">
+                                                    {Array.from({length: arrowsPerPerson}).map((_, i) => (
+                                                        <div key={i} className={`flex-1 max-w-[40px] aspect-[3/4] rounded-lg border flex items-center justify-center transition-all ${results[i] ? (results[i].hit ? 'bg-rose-500 border-rose-500 text-white' : 'bg-slate-200 border-slate-200 text-slate-400 shadow-inner') : 'border-dashed border-slate-200 text-slate-200'}`}>
+                                                            <span className="text-[10px] font-black">{results[i] ? (isEnteki ? results[i].score : (results[i].hit ? '○' : '×')) : ''}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div className="flex flex-col items-center mb-6">
+                                                    <div className="target-area relative mx-auto w-full max-w-[180px]" onClick={(e) => {
+                                                        if (isDone) return;
+                                                        const rect = e.currentTarget.getBoundingClientRect();
+                                                        const x = ((e.clientX - rect.left) / rect.width) * 200;
+                                                        const y = ((e.clientY - rect.top) / rect.height) * 200;
+                                                        const d = Math.sqrt(Math.pow(x - 100, 2) + Math.pow(y - 100, 2));
+                                                        let h = d <= 80;
+                                                        let s = isEnteki ? calculateEntekiScore(d) : (h ? 1 : 0);
+                                                        if (isEnteki) h = s > 0;
+                                                        addResult(pIdx, h, { x, y }, s);
+                                                    }}>
+                                                        <TargetGraphic results={results} isEnteki={isEnteki} />
+                                                    </div>
+                                                </div>
+                                                <div className="mt-auto border-t pt-4">
+                                                    {!isDone ? (
+                                                        <div className="space-y-3">
+                                                            <div className="grid grid-cols-2 gap-2">
+                                                                <button onClick={() => addResult(pIdx, true)} className="bg-rose-500 text-white py-3 rounded-xl flex flex-col items-center justify-center gap-1 shadow-md active:scale-95 transition-all">
+                                                                    <Icon name="Circle" size={16}/><span className="text-[9px] font-black uppercase">的中 (○)</span>
+                                                                </button>
+                                                                <button onClick={() => addResult(pIdx, false, null, 0)} className="bg-slate-700 text-white py-3 rounded-xl flex flex-col items-center justify-center gap-1 shadow-md active:scale-95 transition-all">
+                                                                    <Icon name="X" size={16}/><span className="text-[9px] font-black uppercase">失中 (×)</span>
+                                                                </button>
+                                                            </div>
+                                                            {isEnteki && (
+                                                                <div className="grid grid-cols-3 gap-2">
+                                                                    {[10, 9, 7, 5, 3, 0].map(score => (
+                                                                        <button key={score} onClick={() => addResult(pIdx, score > 0, null, score)} className={`py-2 rounded-lg text-xs font-black shadow-sm active:scale-95 transition-all border ${score === 10 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+                                                                            {score}点
+                                                                        </button>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <div className="flex flex-col items-center justify-center text-emerald-500 py-2">
+                                                            <Icon name="CheckCircle2" size={32} strokeWidth={3}/>
+                                                            <span className="text-[9px] font-black mt-1 uppercase tracking-widest">記録完了</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <button onClick={() => undo(pIdx)} disabled={results.length === 0} className="mt-4 py-2 text-[10px] font-black text-slate-300 hover:text-slate-900 flex items-center justify-center gap-2 transition-colors disabled:opacity-0"><Icon name="Undo2" size={12}/> 操作を戻す</button>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ) : view === 'history' ? (
+                            <div className="max-w-4xl mx-auto space-y-6 pb-20 animate-in slide-in-from-bottom-4">
+                                {history.length === 0 ? (
+                                    <div className="text-center py-20">
+                                        <div className="bg-slate-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 text-slate-300"><Icon name="History" size={32}/></div>
+                                        <p className="text-slate-300 font-black text-sm">記録履歴がありません</p>
+                                    </div>
+                                ) : (
+                                    history.map(item => (
+                                        <div key={item.id} className="bg-white rounded-3xl shadow-sm border overflow-hidden animate-in fade-in">
+                                            <div className="p-4 border-b bg-slate-50/50 flex flex-col md:flex-row md:items-center justify-between gap-2">
+                                                <div>
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <span className={`px-2 py-0.5 rounded-lg text-[8px] font-black uppercase tracking-wider ${item.distance === 'enteki' ? 'bg-orange-100 text-orange-600' : 'bg-blue-100 text-blue-600'}`}>{item.distance === 'enteki' ? '遠的' : '近的'}</span>
+                                                        <span className="text-[9px] font-black text-slate-400">{new Date(item.date).toLocaleDateString()} {new Date(item.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
+                                                    </div>
+                                                    <h3 className="text-sm font-black text-slate-900">{item.teamName || item.playerNames[0]} <span className="text-[10px] text-slate-300 font-normal">/ {item.mode === 'group' ? '団体' : '個人'}</span></h3>
+                                                </div>
+                                                <div className="flex items-center gap-4">
+                                                    <div className="text-right">
+                                                        <p className="text-[8px] font-black text-slate-400 uppercase leading-none mb-1">Total</p>
+                                                        <p className="text-lg font-black text-slate-900 leading-none">{item.isPointSystem ? `${item.totalScore}点` : `${item.totalHits}中`}</p>
+                                                    </div>
+                                                    <button onClick={() => setDeleteConfirmId(item.id)} className="p-2 text-slate-300 hover:text-red-500 transition-colors"><Icon name="Trash2" size={16}/></button>
+                                                </div>
+                                            </div>
+                                            
+                                            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                                                {item.groupResults.map((playerArrows, pIdx) => (
+                                                    <div key={pIdx} className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
+                                                        <div className="flex justify-between items-center mb-2">
+                                                            <span className="text-[10px] font-bold text-slate-500 truncate max-w-[60px]">{item.playerNames[pIdx] || `選手 ${pIdx+1}`}</span>
+                                                            <span className="text-[11px] font-black text-slate-900">{item.isPointSystem ? `${item.playerScores[pIdx]}点` : `${item.playerHits[pIdx]}中`}</span>
+                                                        </div>
+                                                        <TargetGraphic results={playerArrows} isEnteki={item.distance === 'enteki'} size="medium" />
+                                                        <div className="flex gap-1 mt-2 justify-center">
+                                                            {playerArrows.map((a, i) => (
+                                                                <div key={i} className={`w-4 h-5 rounded-sm flex items-center justify-center text-[8px] font-black ${a.hit ? 'bg-rose-500 text-white' : 'bg-slate-200 text-slate-400'}`}>
+                                                                    {item.isPointSystem ? a.score : (a.hit ? '○' : '×')}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        ) : view === 'stats' ? (
+                            <div className="max-w-lg mx-auto space-y-4 pt-4 animate-in fade-in slide-in-from-bottom-4">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="bg-white p-6 rounded-[2rem] shadow-sm border flex flex-col items-center justify-center">
+                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">総合的中率</p>
+                                        <p className="text-4xl font-black text-blue-600">{stats.rate}<span className="text-sm ml-1">%</span></p>
+                                    </div>
+                                    <div className="bg-white p-6 rounded-[2rem] shadow-sm border flex flex-col items-center justify-center">
+                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">累計矢数</p>
+                                        <p className="text-4xl font-black text-slate-900">{stats.totalArrows}</p>
+                                    </div>
+                                </div>
+                                <button onClick={() => setResetConfirmVisible(true)} className="w-full py-4 bg-red-50 text-red-400 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-100 transition-colors">すべての履歴データを消去</button>
+                            </div>
+                        ) : (
+                            <div className="max-w-4xl mx-auto space-y-6 pt-4 animate-in fade-in slide-in-from-bottom-4">
+                                <div className="bg-white p-6 rounded-[2rem] shadow-sm border">
+                                    <h2 className="text-sm font-black text-slate-900 mb-4 flex items-center gap-2"><Icon name="Settings" size={18} className="text-blue-500"/> マスターデータ登録</h2>
+                                    <p className="text-xs text-slate-500 mb-6 leading-relaxed">団体名と所属選手名を登録しておくと、記録入力時に一斉変更が可能です。</p>
+                                    
+                                    <div className="space-y-4">
+                                        <button onClick={() => {
+                                            const newTeam = { id: Date.now().toString(), name: '新しい団体', players: ['選手 1', '選手 2', '選手 3'] };
+                                            setMasterTeams([newTeam, ...masterTeams]);
+                                        }} className="w-full py-3 border-2 border-dashed border-slate-200 rounded-2xl text-slate-400 text-xs font-black hover:border-blue-300 hover:text-blue-500 transition-all flex items-center justify-center gap-2">
+                                            <Icon name="Plus" size={16}/> 新しい団体を追加
+                                        </button>
+                                        <div className="space-y-3">
+                                            {masterTeams.map((team, idx) => (
+                                                <div key={team.id} className="bg-slate-50 p-5 rounded-2xl border flex flex-col gap-4">
+                                                    <div className="flex items-center justify-between gap-4">
+                                                        <div className="flex-1">
+                                                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">団体名</span>
+                                                            <input type="text" value={team.name} onChange={(e) => {
+                                                                const next = [...masterTeams];
+                                                                next[idx].name = e.target.value;
+                                                                setMasterTeams(next);
+                                                            }} className="w-full bg-transparent font-black text-sm outline-none focus:text-blue-600 mt-1" placeholder="学校名や道場名..." />
+                                                        </div>
+                                                        <button onClick={() => setMasterTeams(masterTeams.filter(t => t.id !== team.id))} className="p-2 text-slate-200 hover:text-red-500 transition-colors"><Icon name="Trash2" size={16}/></button>
+                                                    </div>
+                                                    <div>
+                                                        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">選手リスト (1行に1人入力)</span>
+                                                        <textarea 
+                                                            className="w-full bg-white border rounded-xl p-3 text-xs outline-none focus:border-blue-500 mt-1 min-h-[120px] resize-none" 
+                                                            value={team.players.join('\n')}
+                                                            onChange={(e) => {
+                                                                const next = [...masterTeams];
+                                                                next[idx].players = e.target.value.split('\n');
+                                                                setMasterTeams(next);
+                                                            }}
+                                                            placeholder="選手名を入力してください"
+                                                        ></textarea>
+                                                        <div className="flex justify-between items-center mt-2">
+                                                            <span className="text-[10px] text-slate-400 font-bold">{team.players.filter(s => s.trim()).length} 名登録中</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* Modals & Toasts */}
+                    {inputResetConfirmVisible && (
+                        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                            <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6 animate-in zoom-in-95">
+                                <div className="w-16 h-16 bg-slate-100 text-slate-500 rounded-full flex items-center justify-center mx-auto"><Icon name="RotateCcw" size={32}/></div>
+                                <div><p className="font-black text-lg text-slate-900">入力をリセットしますか？</p><p className="text-xs text-slate-400 mt-2">※団体・選手名もクリアされます</p></div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setInputResetConfirmVisible(false)} className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-sm">戻る</button>
+                                    <button onClick={resetCurrentInput} className="flex-1 py-3 bg-slate-900 text-white rounded-2xl font-black text-sm shadow-lg">リセット</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {deleteConfirmId && (
+                        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                            <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6 animate-in zoom-in-95">
+                                <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto"><Icon name="Trash2" size={32}/></div>
+                                <div><p className="font-black text-lg text-slate-900">記録を削除しますか？</p></div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setDeleteConfirmId(null)} className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-sm">戻る</button>
+                                    <button onClick={() => deleteRecord(deleteConfirmId)} className="flex-1 py-3 bg-red-600 text-white rounded-2xl font-black text-sm shadow-lg">削除する</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {resetConfirmVisible && (
+                        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                            <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6">
+                                <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto"><Icon name="AlertTriangle" size={32}/></div>
+                                <div><p className="font-black text-lg text-slate-900">履歴データを全消去しますか？</p></div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setResetConfirmVisible(false)} className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-sm">戻る</button>
+                                    <button onClick={() => {setHistory([]); setResetConfirmVisible(false);}} className="flex-1 py-3 bg-red-600 text-white rounded-2xl font-black text-sm shadow-lg">消去する</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {saveSuccessVisible && (
+                        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[200] bg-slate-900 text-white px-8 py-3 rounded-2xl shadow-2xl flex items-center gap-3 animate-in slide-in-from-top-4">
+                            <div className="bg-emerald-500 rounded-full p-1"><Icon name="Check" size={12} strokeWidth={4}/></div>
+                            <p className="font-black text-sm">記録を保存しました</p>
+                        </div>
+                    )}
+
+                    {importSuccessVisible && (
+                        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[200] bg-blue-900 text-white px-8 py-3 rounded-2xl shadow-2xl flex items-center gap-3 animate-in slide-in-from-top-4">
+                            <Icon name="FileUp" size={16}/><p className="font-black text-sm">データを読み込みました</p>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
