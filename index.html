@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>弓道記録帳 | Kyudo Record Pro</title>
+    <!-- STREAMING_CHUNK: Loading external CSS and JavaScript libraries -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -47,6 +48,7 @@
     <div id="root"></div>
 
     <script type="text/babel">
+        /* STREAMING_CHUNK: Initializing React component state and dependencies */
         const { useState, useEffect, useMemo, useRef } = React;
 
         const Icon = ({ name, size = 24, className = "", strokeWidth = 2.5 }) => {
@@ -88,6 +90,8 @@
             const [teamName, setTeamName] = useState('');
             const [groupPlayerNames, setGroupPlayerNames] = useState([]);
             const [groupResults, setGroupResults] = useState([]); 
+            
+            /* STREAMING_CHUNK: Managing application storage state */
             const [history, setHistory] = useState(() => {
                 const saved = localStorage.getItem('kyudo_history');
                 return saved ? JSON.parse(saved) : [];
@@ -96,12 +100,18 @@
                 const saved = localStorage.getItem('kyudo_master_teams');
                 return saved ? JSON.parse(saved) : [];
             });
+            const [memos, setMemos] = useState(() => {
+                const saved = localStorage.getItem('kyudo_memos');
+                return saved ? JSON.parse(saved) : [];
+            });
+            const [memoText, setMemoText] = useState('');
             
             const [saveSuccessVisible, setSaveSuccessVisible] = useState(false);
             const [importSuccessVisible, setImportSuccessVisible] = useState(false);
             const [resetConfirmVisible, setResetConfirmVisible] = useState(false);
             const [inputResetConfirmVisible, setInputResetConfirmVisible] = useState(false);
             const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+            const [deleteMemoConfirmId, setDeleteMemoConfirmId] = useState(null);
             const [isSidebarOpen, setIsSidebarOpen] = useState(false);
             const [isNameEditorOpen, setIsNameEditorOpen] = useState(false);
             const [isTeamSelectorOpen, setIsTeamSelectorOpen] = useState(false);
@@ -115,6 +125,10 @@
             useEffect(() => {
                 localStorage.setItem('kyudo_history', JSON.stringify(history));
             }, [history]);
+
+            useEffect(() => {
+                localStorage.setItem('kyudo_memos', JSON.stringify(memos));
+            }, [memos]);
 
             useEffect(() => {
                 if (!mode) return;
@@ -137,6 +151,7 @@
                 });
             }, [mode, groupSize]);
 
+            /* STREAMING_CHUNK: Calculating statistics and handling record inputs */
             const stats = useMemo(() => {
                 let totalArrows = 0;
                 let totalHits = 0;
@@ -206,6 +221,45 @@
                 
                 setSaveSuccessVisible(true);
                 setTimeout(() => setSaveSuccessVisible(false), 2000);
+            };
+
+            /* STREAMING_CHUNK: Defining memo management and export logic */
+            const saveMemo = () => {
+                if (!memoText.trim()) return;
+                const newMemo = {
+                    id: Date.now().toString(),
+                    date: new Date().toISOString(),
+                    text: memoText.trim()
+                };
+                setMemos([newMemo, ...memos]);
+                setMemoText('');
+                setSaveSuccessVisible(true);
+                setTimeout(() => setSaveSuccessVisible(false), 2000);
+            };
+
+            const deleteMemo = (id) => {
+                setMemos(memos.filter(m => m.id !== id));
+                setDeleteMemoConfirmId(null);
+            };
+
+            const exportMemoCSV = () => {
+                if (memos.length === 0) return;
+                const headers = ["ID", "日時", "メモ内容"];
+                let rows = memos.map(m => [
+                    m.id,
+                    new Date(m.date).toLocaleString('ja-JP'),
+                    m.text.replace(/"/g, '""')
+                ]);
+                const csvContent = [headers.join(","), ...rows.map(r => r.map(field => `"${field}"`).join(","))].join("\n");
+                const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvContent], { type: "text/csv;charset=utf-8;" });
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", `kyudo_memos_${new Date().toISOString().split('T')[0]}.csv`);
+                link.style.visibility = "hidden";
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
             };
 
             const deleteRecord = (id) => {
@@ -322,6 +376,7 @@
                 return 0;
             };
 
+            /* STREAMING_CHUNK: Rendering target graphic component */
             const TargetGraphic = ({ results, isEnteki, size = "large" }) => {
                 const isSmall = size === "small";
                 return (
@@ -365,6 +420,7 @@
                 </div>
             );
 
+            /* STREAMING_CHUNK: Main App UI Rendering */
             return (
                 <div className="h-screen flex flex-col bg-slate-50 relative overflow-hidden">
                     {/* Sidebar Drawer */}
@@ -379,6 +435,7 @@
                                 <div className="bg-slate-50 p-1.5 rounded-xl border flex flex-col gap-1">
                                     {[
                                         {id:'input',icon:'PenLine',label:'記録入力'},
+                                        {id:'memo',icon:'FileText',label:'メモ入力'},
                                         {id:'history',icon:'History',label:'履歴確認'},
                                         {id:'stats',icon:'BarChart2',label:'統計データ'},
                                         {id:'master',icon:'Settings',label:'マスターデータ登録'}
@@ -403,6 +460,7 @@
 
                     {isSidebarOpen && <div onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 bg-slate-900/20 backdrop-blur-sm z-[90]"></div>}
 
+                    {/* STREAMING_CHUNK: Header section component */}
                     <header className="bg-white px-4 py-3 border-b flex justify-between items-center z-50 shadow-sm shrink-0">
                         <div className="flex items-center gap-3">
                             {distance && view === 'input' && (
@@ -427,10 +485,14 @@
                                     <button onClick={exportCSV} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-lg flex items-center gap-2"><Icon name="FileDown" size={14}/> CSV</button>
                                 </div>
                             )}
+                            {view === 'memo' && (
+                                <button onClick={exportMemoCSV} disabled={memos.length === 0} className="bg-emerald-600 text-white px-4 py-2 rounded-xl text-[10px] font-black shadow-lg flex items-center gap-2 disabled:opacity-20 transition-all"><Icon name="FileDown" size={14}/> CSV</button>
+                            )}
                             <button onClick={() => setIsSidebarOpen(true)} className="p-2 text-slate-500 bg-slate-50 rounded-xl hover:bg-slate-100 transition-all ml-1"><Icon name="Settings" size={20}/></button>
                         </div>
                     </header>
 
+                    {/* STREAMING_CHUNK: Main View Router Content */}
                     <main className="flex-1 main-content p-3 scrollbar-hide">
                         {!distance && view === 'input' ? (
                             <div className="h-full flex items-center justify-center gap-4 max-w-lg mx-auto animate-in fade-in zoom-in-95 duration-300">
@@ -578,6 +640,53 @@
                                     })}
                                 </div>
                             </div>
+                        ) : view === 'memo' ? (
+                            /* STREAMING_CHUNK: Rendering Memo Input and List View */
+                            <div className="max-w-3xl mx-auto space-y-6 pt-2 animate-in fade-in slide-in-from-bottom-4">
+                                <div className="bg-white p-6 rounded-3xl shadow-sm border space-y-4">
+                                    <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                                        <Icon name="FileText" size={18} className="text-blue-500"/> メモ作成
+                                    </h2>
+                                    <textarea
+                                        value={memoText}
+                                        onChange={(e) => setMemoText(e.target.value)}
+                                        placeholder="射技のアドバイス、気づき、反省点などを入力してください..."
+                                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs font-bold outline-none focus:border-blue-500 min-h-[120px] resize-none"
+                                    ></textarea>
+                                    <div className="flex justify-between items-center">
+                                        <button onClick={exportMemoCSV} disabled={memos.length === 0} className="bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-[10px] font-black shadow-md flex items-center gap-2 disabled:opacity-20 active:scale-95 transition-all">
+                                            <Icon name="FileDown" size={14}/> メモCSV出力
+                                        </button>
+                                        <button onClick={saveMemo} disabled={!memoText.trim()} className="bg-slate-900 text-white px-6 py-2.5 rounded-xl text-xs font-black shadow-lg disabled:opacity-20 active:scale-95 transition-all flex items-center gap-2">
+                                            <Icon name="Save" size={14}/> メモを保存
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-4">
+                                    <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest ml-2">保存済みメモ ({memos.length})</h3>
+                                    {memos.length === 0 ? (
+                                        <div className="text-center py-12 bg-white rounded-3xl border">
+                                            <div className="bg-slate-100 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 text-slate-300"><Icon name="FileText" size={24}/></div>
+                                            <p className="text-slate-400 font-black text-xs">メモがありません</p>
+                                        </div>
+                                    ) : (
+                                        memos.map(memo => (
+                                            <div key={memo.id} className="bg-white p-5 rounded-3xl shadow-sm border flex flex-col gap-2 relative group animate-in fade-in">
+                                                <div className="flex justify-between items-center border-b pb-2">
+                                                    <span className="text-[10px] font-black text-blue-600 bg-blue-50 px-2.5 py-1 rounded-lg">
+                                                        {new Date(memo.date).toLocaleDateString()} {new Date(memo.date).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                                                    </span>
+                                                    <button onClick={() => setDeleteMemoConfirmId(memo.id)} className="p-1.5 text-slate-300 hover:text-red-500 transition-colors">
+                                                        <Icon name="Trash2" size={16}/>
+                                                    </button>
+                                                </div>
+                                                <p className="text-xs font-bold text-slate-700 whitespace-pre-wrap leading-relaxed pt-1">{memo.text}</p>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
                         ) : view === 'history' ? (
                             <div className="max-w-4xl mx-auto space-y-6 pb-20 animate-in slide-in-from-bottom-4">
                                 {history.length === 0 ? (
@@ -693,7 +802,7 @@
                         )}
                     </main>
 
-                    {/* Modals & Toasts */}
+                    {/* STREAMING_CHUNK: Modals & Confirmation Dialogs */}
                     {inputResetConfirmVisible && (
                         <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
                             <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6 animate-in zoom-in-95">
@@ -720,6 +829,19 @@
                         </div>
                     )}
 
+                    {deleteMemoConfirmId && (
+                        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                            <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6 animate-in zoom-in-95">
+                                <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto"><Icon name="Trash2" size={32}/></div>
+                                <div><p className="font-black text-lg text-slate-900">メモを削除しますか？</p></div>
+                                <div className="flex gap-3">
+                                    <button onClick={() => setDeleteMemoConfirmId(null)} className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-sm">戻る</button>
+                                    <button onClick={() => deleteMemo(deleteMemoConfirmId)} className="flex-1 py-3 bg-red-600 text-white rounded-2xl font-black text-sm shadow-lg">削除する</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {resetConfirmVisible && (
                         <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
                             <div className="bg-white p-8 rounded-[2.5rem] max-w-sm w-full text-center space-y-6">
@@ -736,7 +858,7 @@
                     {saveSuccessVisible && (
                         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[200] bg-slate-900 text-white px-8 py-3 rounded-2xl shadow-2xl flex items-center gap-3 animate-in slide-in-from-top-4">
                             <div className="bg-emerald-500 rounded-full p-1"><Icon name="Check" size={12} strokeWidth={4}/></div>
-                            <p className="font-black text-sm">記録を保存しました</p>
+                            <p className="font-black text-sm">保存しました</p>
                         </div>
                     )}
 
@@ -754,3 +876,4 @@
     </script>
 </body>
 </html>
+```eof
